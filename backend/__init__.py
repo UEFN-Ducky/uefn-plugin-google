@@ -1,16 +1,9 @@
-"""Google gateway — Gemini provider + Gemini CLI via host registries."""
+"""Google gateway — Gemini provider + Antigravity via host registries."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-
-_INSTALL_HELP = (
-    "Ducky installs and updates the Gemini CLI when this plugin is installed or "
-    "updated — you should not run npm yourself. Uses this provider’s Google API "
-    "key when saved, or an existing Gemini CLI login."
-)
-
 
 _AGY_HELP = (
     "Ducky downloads Google's Antigravity CLI for you. Log in signs in with your Google "
@@ -42,8 +35,8 @@ def _agy_thinking_env(effort: str) -> dict[str, str]:
 
 
 def register(api) -> None:
-    from . import gemini_cli_adapter as gca
-    from .gemini_cli_adapter import GeminiCliAdapter
+    from . import agy_cli
+    from . import antigravity_adapter as aga
     from .gemini_provider import GeminiProvider
 
     from .model_fetch import clear_model_cache
@@ -58,31 +51,10 @@ def register(api) -> None:
         clear_model_cache=clear_model_cache,
         cache_mode="implicit",
         shows_thinking_effort=True,
-        is_quota_error=gca.is_limit_error,
+        is_quota_error=aga.is_limit_error,
     )
-    api.register_coding_agent(
-        "gemini_cli",
-        factory=lambda: GeminiCliAdapter(),
-        aliases=["gemini", "google_gemini"],
-        skills_dir=_skills_dir,
-        settings_defaults={
-            "enabled": True,
-            "cli_path": "",
-            "default_args": "",
-            "auto_approve": True,
-        },
-        install_help=_INSTALL_HELP,
-        token_provider="gemini",
-        account_env=gca.account_env,
-        account_login=gca.account_login,  # older cores: a terminal tab
-        account_browser_login=gca.account_browser_login,
-        account_status=gca.account_status,
-        account_logout=gca.account_logout,
-        is_limit_error=gca.is_limit_error,
-    )
-    from . import agy_cli
-    from . import antigravity_adapter as aga
-
+    # Gemini CLI is gone (Dec 2026): Google refuses personal accounts there; Antigravity is
+    # the Google sign-in that works.
     # Settings → LLMs → Google → Antigravity → Log in: the Google page in the person's own
     # browser and a box for its code, the way Claude Code signs in.
     api.register_coding_agent(
@@ -113,12 +85,6 @@ def register(api) -> None:
         api.register_panel_rpc("agy_login_open", lambda: agy_cli.reopen_browser())
         api.register_panel_rpc("agy_login_cancel", lambda: agy_cli.cancel_login())
     api.register_ide_hookup("antigravity", label="Antigravity")
-    try:
-        from .cli_update import schedule_cli_update_on_plugin_load
-
-        schedule_cli_update_on_plugin_load()
-    except Exception:
-        pass
     from . import graph_nodes
 
     graph_nodes.register_nodes(api)
@@ -129,4 +95,4 @@ def register(api) -> None:
         api.register_media_generator(
             "image", graph_nodes.generate_image, {"label": "Google Gemini", "secret_key": "gemini"}
         )
-    api.log("Google gateway contribution active (Providers + Gemini CLI + Antigravity + Antigravity IDE)")
+    api.log("Google gateway contribution active (Providers + Antigravity + Antigravity IDE)")

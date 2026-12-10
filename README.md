@@ -1,6 +1,6 @@
 # Google
 
-Google Gemini API key and Gemini CLI coding agent. After Install, Google appears under Settings → LLMs → Providers & Keys, and Gemini CLI under Coding Agents.
+Google Gemini API key and the Antigravity coding agent. After Install, Google appears under Settings → LLMs → Providers & Keys, with Antigravity (signed in with your Google account) on the same page.
 
 Desktop plugin for [UEFN-Ducky](https://github.com/UEFN-Ducky/UEFN-Ducky) (`google`).
 Install or update from **Settings → Store** in the app — do not install from a zip by hand.

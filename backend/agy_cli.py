@@ -30,7 +30,12 @@ SIGNED_OUT_MARKERS = ("please sign in", "authentication required", "authenticati
 URL_WAIT_S = 90.0  # the one-file runtime unpacks itself on its first start
 SUBMIT_WAIT_S = 60.0
 _URL_RE = re.compile(r"https://accounts\.google\.com/\S+")
-_MODEL_ID_RE = re.compile(r"^[a-z][a-z0-9.\-]*[0-9][a-z0-9.\-]*$")
+# A model id has a digit or a dash (gemini-pro-orchestrator has no digit); a plain word is prose.
+_MODEL_ID_RE = re.compile(r"^[a-z][a-z0-9.\-]*[0-9\-][a-z0-9.\-]*$")
+# agy lists every thinking level as its own model: gemini-4-neon-low … gemini-4-neon-xhigh.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_EFFORT_LABELS = {"low": "Low", "medium": "Med", "high": "High", "xhigh": "Extra", "max": "Max"}
+_NAME_LEVEL_RE = re.compile(r"\s*\((?:low|medium|high|xhigh|max)\)\s*$", re.I)
 GOOGLE_APPLE_TEAM_ID = "EQHXZ8M8AV"  # Google LLC's Developer ID team (Chrome, Drive, Antigravity)
 
 _install: dict[str, Any] = {"busy": False, "error": ""}
@@ -43,9 +48,29 @@ MODELS_TTL_S = 600.0
 
 
 def hidden() -> dict[str, Any]:
-    from .cli_update import hidden_run_kwargs
+    """Run kwargs that open no console window."""
+    if os.name != "nt":
+        return {}
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0), "startupinfo": info}
 
-    return hidden_run_kwargs()
+
+def install_skip_reason() -> str:
+    """Why this Ducky must not download Antigravity ("" = it may): a sandboxed test build
+    would install into the person's real home."""
+    if os.environ.get("DUCKY_SKIP_CLI_UPDATE"):
+        return "DUCKY_SKIP_CLI_UPDATE is set"
+    try:
+        try:
+            from backend.plugin_api import auto_apply_skip_reason
+        except ImportError:  # app older than backend.plugin_api
+            from frontend.ide_apply import auto_apply_skip_reason
+        return str(auto_apply_skip_reason() or "")
+    except Exception:  # an older core without the check: every sandboxed build moves off port 4200
+        port = (os.environ.get("UEFN_DUCKY_PANEL_PORT") or "").strip()
+        return f"panel port {port} is not the default 4200" if port and port != "4200" else ""
 
 
 # ── find / install ──────────────────────────────────────────────────────
@@ -136,8 +161,6 @@ def read_manifest(fetch: Callable[[str], bytes] | None = None) -> dict[str, str]
 
 def install(fetch: Callable[[str], bytes] | None = None) -> dict[str, Any]:
     """Download Google's build into :func:`managed_bin`, checked against its sha512."""
-    from .cli_update import install_skip_reason
-
     skip = install_skip_reason()
     if skip:
         return {"ok": False, "error": f"this Ducky instance does not install Antigravity ({skip})"}
@@ -186,10 +209,15 @@ def _unpack(part: Path) -> None:
 
 
 def refresh_agents() -> None:
+    """Settings' Google dot and the model picker read a 10-minute detect cache: re-probe now."""
     try:
-        from .gemini_auth import _refresh_agents
+        try:
+            from backend.plugin_api import invalidate_detect_cache, kick_detect_refresh
+        except ImportError:  # app older than backend.plugin_api
+            from backend.agent.coding_agents.base import invalidate_detect_cache, kick_detect_refresh
 
-        _refresh_agents()
+        invalidate_detect_cache()
+        kick_detect_refresh()
     except Exception:
         pass
 
@@ -219,9 +247,46 @@ def parse_models(text: str) -> list[dict[str, str]]:
         if not parts or not _MODEL_ID_RE.match(parts[0]) or parts[0] in seen:
             continue
         seen.add(parts[0])
-        name = parts[1].strip(" -–—()") if len(parts) > 1 else parts[0]
+        name = parts[1].strip(" -–—") if len(parts) > 1 else parts[0]
+        if name.startswith("(") and name.endswith(")"):  # "id (Name)"; "Name (High)" keeps its level
+            name = name[1:-1].strip()
         rows.append({"id": parts[0], "name": name or parts[0], "provider": "Antigravity"})
     return rows
+
+
+def split_effort(model_id: str) -> tuple[str, str]:
+    """("gemini-4-neon", "high") from "gemini-4-neon-high"; (id, "") when it names no level."""
+    base, _, last = model_id.rpartition("-")
+    return (base, last) if base and last in EFFORTS else (model_id, "")
+
+
+def picker_rows(rows: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """One picker row per model, its thinking levels as the row's effort slider."""
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        base, effort = split_effort(row["id"])
+        entry = grouped.setdefault(base, {"id": base, "name": _NAME_LEVEL_RE.sub("", row["name"]) or base,
+                                          "provider": row["provider"], "efforts": []})
+        if effort:
+            entry["efforts"].append(effort)
+    for entry in grouped.values():
+        efforts = sorted(entry.pop("efforts"), key=EFFORTS.index)
+        if efforts:
+            entry["supports_thinking_effort"] = True
+            entry["thinking_menu"] = {"lo": "Faster", "hi": "Smarter", "levels": [
+                {"id": e, "label": _EFFORT_LABELS[e], "thinking_tokens": None,
+                 "hint": f"{entry['name']} ({_EFFORT_LABELS[e]})"} for e in efforts]}
+    return list(grouped.values())
+
+
+def variant(rows: list[dict[str, str]], model: str, effort: str) -> str:
+    """agy's model id for a picker row at this effort. A level the model lacks runs its lowest
+    one, which is what the slider shows. An id agy lists as it is (or an empty list) is kept."""
+    ids = {row["id"] for row in rows}
+    levels = [e for e in EFFORTS if f"{model}-{e}" in ids]
+    if not levels:
+        return model
+    return f"{model}-{effort if effort in levels else levels[0]}"
 
 
 def signed_out(text: str) -> bool:

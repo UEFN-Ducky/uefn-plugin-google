@@ -1,9 +1,8 @@
-"""Antigravity / Gemini CLI built-in tools reach Ducky under canonical names and arg keys,
+"""Antigravity built-in tools reach Ducky under canonical names and arg keys,
 so file edits break out as diff cards instead of folding into one ``N tools`` accordion."""
 
 from __future__ import annotations
 
-import json
 import sys
 import threading
 import types
@@ -12,7 +11,6 @@ from typing import Any
 import pytest
 
 from backend import antigravity_adapter as aga
-from backend import gemini_cli_adapter as gca
 from backend.native_tools import normalize_native_tool
 
 
@@ -147,36 +145,6 @@ def test_agy_unwrapped_mcp_tool_unchanged(host) -> None:
     assert done["name"] == "workspace_edit_file"
     assert done["arguments"] == {"path": "a.verse", "old_text": "1", "new_text": "2"}
     assert host == []
-
-
-def test_gemini_cli_native_tools_normalized(host) -> None:
-    events: list[dict[str, Any]] = []
-    s = gca._GeminiStream("c", "r", events.append)
-    for tid, name, params in [
-        ("1", "write_file", {"file_path": "w.py", "content": "hi"}),
-        ("2", "replace", {"file_path": "r.py", "old_string": "a", "new_string": "b"}),
-        ("3", "read_file", {"file_path": "r.py"}),
-        ("4", "run_shell_command", {"command": "ls", "description": "list"}),
-    ]:
-        s.on_line(json.dumps({"type": "tool_use", "tool_id": tid, "tool_name": name, "parameters": params}))
-        s.on_line(json.dumps({"type": "tool_result", "tool_id": tid, "status": "success", "output": "ok"}))
-    done = [e["tool"] for e in events if e["type"] == "tool_done"]
-    assert [d["name"] for d in done] == ["Write", "Edit", "Read", "Bash"]
-    assert done[0]["fileEdit"]["path"] == "w.py" and done[1]["fileEdit"] == {"path": "r.py", "old": "a", "new": "b"}
-    assert done[2]["arguments"]["path"] == "r.py" and done[3]["arguments"]["command"] == "ls"
-    assert [n for n, _ in host] == ["Write", "Edit"]
-
-
-def test_gemini_cli_thoughts_get_a_duration_and_summary_shape() -> None:
-    s = gca._GeminiStream("c", "r", lambda e: None)
-    s.on_line(json.dumps({"type": "thought", "value": {"subject": "Plan", "description": "read it"}}))
-    s.on_line(json.dumps({"type": "message", "role": "assistant", "thought": True, "content": " more"}))
-    s.on_line(json.dumps({"type": "message", "role": "assistant", "content": "Done."}))
-    s.on_line(json.dumps({"type": "tool_use", "tool_id": "1", "tool_name": "read_file",
-                          "parameters": {"file_path": "a"}}))
-    thinking = s.finalize_blocks()[0]
-    assert thinking["text"] == "**Plan** read it more" and thinking["duration_ms"] >= 1
-    assert "".join(s.text_parts) == "Done."
 
 
 def _beat(state: aga.AgyStream) -> list[str]:

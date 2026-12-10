@@ -2,7 +2,7 @@
 """Zip + publish Google gateway to the UEFN Ducky Store via uds_release.
 
 Usage:
-  py scripts/release.py --publish --changelog "v1: Google Gemini + Gemini CLI"
+  py scripts/release.py --publish --changelog "v1: Google Gemini + Antigravity"
 """
 
 from __future__ import annotations
@@ -170,15 +170,15 @@ def publish(zip_path: Path, *, category: str, changelog: str) -> None:
         {
             "zipB64": zip_b64,
             "category": category,
-            "changelog": changelog or "v1: Google Gemini API key + Gemini CLI for Settings → LLMs",
+            "changelog": changelog or "v1: Google Gemini API key + Antigravity for Settings → LLMs",
             "publish": True,
             "categories": ["plugins", "gateways"],
-            "tags": ["google", "gemini", "gemini-cli", "llm", "gateway", "api-key"],
+            "tags": ["google", "gemini", "antigravity", "llm", "gateway", "api-key"],
             "name": "Google",
             "description": (
-                "Google Gemini API key and Gemini CLI coding agent. After Install + Enable, Google "
-                "appears under Settings → LLMs → Providers & Keys, and Gemini CLI under Coding Agents "
-                "(Detect runs on install)."
+                "Google Gemini API key and the Antigravity coding agent. After Install + Enable, Google "
+                "appears under Settings → LLMs → Providers & Keys, with Antigravity (signed in with "
+                "your Google account) on the same page."
             ),
         },
     )

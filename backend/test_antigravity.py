@@ -175,7 +175,7 @@ def test_system_prompt_and_long_message_go_in_files(tmp_path) -> None:
 def test_models_and_sign_in_state() -> None:
     rows = agy_cli.parse_models("Available models:\n  gemini-3-pro   Gemini 3 Pro\n- claude-sonnet-4-5 (Claude)\nauto\n")
     assert [r["id"] for r in rows] == ["gemini-3-pro", "claude-sonnet-4-5"]
-    assert rows[0]["name"] == "Gemini 3 Pro"
+    assert rows[0]["name"] == "Gemini 3 Pro" and rows[1]["name"] == "Claude"
 
     def fake(out: str, rc: int = 0):
         return lambda *a, **k: subprocess.CompletedProcess(a, rc, out, "")
@@ -185,6 +185,44 @@ def test_models_and_sign_in_state() -> None:
     state, got = agy_cli.account_models("agy", run=fake("gemini-3-pro Gemini 3 Pro"), force=True)
     assert state is True and got[0]["id"] == "gemini-3-pro"
     agy_cli.forget_models()
+
+
+# `agy models` on Dec 9 2026 (agy 1.5.25), shortened: every thinking level is its own model.
+_AGY_MODELS = """\
+gemini-4-neon-high      Gemini 4 Neon (High)
+gemini-4-neon-xhigh     Gemini 4 Neon (XHigh)
+gemini-4-neon-medium    Gemini 4 Neon (Medium)
+gemini-4-neon-low       Gemini 4 Neon (Low)
+gemini-pro-orchestrator-neon    Orchestrator (Neon)
+gemini-pro-orchestrator Orchestrator (Carbon)
+claude-opus-5-5-low     Claude Opus 5.5 (Low)
+claude-opus-5-5-medium  Claude Opus 5.5 (Medium)
+claude-opus-5-5-high    Claude Opus 5.5 (High)
+"""
+
+
+def test_the_picker_gets_one_row_per_model_with_its_levels_as_the_effort_slider() -> None:
+    raw = agy_cli.parse_models(_AGY_MODELS)
+    assert len(raw) == 9  # the Orchestrator ids have no digit: they used to be dropped
+    rows = {r["id"]: r for r in agy_cli.picker_rows(raw)}
+    assert list(rows) == ["gemini-4-neon", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "claude-opus-5-5"]
+    neon = rows["gemini-4-neon"]
+    assert neon["name"] == "Gemini 4 Neon" and neon["supports_thinking_effort"] is True
+    assert [(lv["id"], lv["label"]) for lv in neon["thinking_menu"]["levels"]] == [
+        ("low", "Low"), ("medium", "Med"), ("high", "High"), ("xhigh", "Extra")]
+    assert [lv["id"] for lv in rows["claude-opus-5-5"]["thinking_menu"]["levels"]] == ["low", "medium", "high"]
+    assert rows["gemini-pro-orchestrator"]["name"] == "Orchestrator (Carbon)"
+    assert "thinking_menu" not in rows["gemini-pro-orchestrator"]
+
+
+def test_a_picked_row_and_effort_become_agys_own_model_id() -> None:
+    raw = agy_cli.parse_models(_AGY_MODELS)
+    assert agy_cli.variant(raw, "gemini-4-neon", "xhigh") == "gemini-4-neon-xhigh"
+    assert agy_cli.variant(raw, "claude-opus-5-5", "xhigh") == "claude-opus-5-5-low"  # a level it lacks: the slider's first
+    assert agy_cli.variant(raw, "gemini-4-neon", "") == "gemini-4-neon-low"
+    assert agy_cli.variant(raw, "gemini-4-neon-high", "low") == "gemini-4-neon-high"  # a chat saved before the slider
+    assert agy_cli.variant(raw, "gemini-pro-orchestrator", "high") == "gemini-pro-orchestrator"
+    assert agy_cli.variant(raw, "auto", "high") == "auto" and agy_cli.variant([], "gemini-4-neon", "high") == "gemini-4-neon"
 
 
 class _FakeLogin:
@@ -410,7 +448,7 @@ def test_darwin_install_unpacks_the_tarball(monkeypatch, tmp_path) -> None:
 
     _as_mac(monkeypatch)
     monkeypatch.setattr(agy_cli.Path, "home", classmethod(lambda cls: tmp_path))
-    monkeypatch.setattr("backend.cli_update.install_skip_reason", lambda: "")
+    monkeypatch.setattr(agy_cli, "install_skip_reason", lambda: "")
     monkeypatch.setattr(agy_cli, "refresh_agents", lambda: None)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
@@ -494,6 +532,7 @@ def _fake_agy(monkeypatch, tmp_path, hangs: int, idle_s: float = 5.0):
     monkeypatch.setattr(aga, "build_acp_argv", argv)
     monkeypatch.setattr(aga, "watch_stall", functools.partial(aga.watch_stall, idle_s=idle_s, poll=0.02))
     monkeypatch.setattr(agy_cli, "resolve_bin", lambda override="": "agy")
+    monkeypatch.setattr(agy_cli, "account_models", lambda binary, **k: (True, agy_cli.parse_models(_AGY_MODELS)))
     monkeypatch.setattr(aga, "prompt_dir", lambda conv_id: tmp_path)
 
     def runs() -> list[list[dict[str, Any]]]:
@@ -562,6 +601,14 @@ def test_acp_effort_sets_thought_level_for_plain_models(monkeypatch, tmp_path) -
     assert _req(run, "session/set_config_option")["params"] == {"sessionId": "s-new", "configId": "thought_level",
                                                                  "value": "xhigh"}
     assert not [m for m in run if m.get("method") == "session/set_model"]
+
+
+def test_acp_runs_the_picked_row_at_the_sliders_level(monkeypatch, tmp_path) -> None:
+    runs = _fake_agy(monkeypatch, tmp_path, hangs=0)
+    assert _launch(session_id="", model="gemini-4-neon", env={"DUCKY_AGY_EFFORT": "xhigh"}).ok
+    run = runs()[0]
+    assert _req(run, "session/set_model")["params"]["modelId"] == "gemini-4-neon-xhigh"
+    assert not [m for m in run if m.get("method") == "session/set_config_option"]  # the id says it
 
 
 def test_a_silent_agy_is_restarted_once_in_a_fresh_conversation(monkeypatch, tmp_path) -> None:

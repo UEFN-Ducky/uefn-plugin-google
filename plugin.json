@@ -3,7 +3,7 @@
   "kind": "plugin",
   "version": "1.0.74",
   "label": "Google",
-  "description": "Google Gemini for chats, pictures and video. Adds Google under Settings → LLMs → Providers & Keys, the Gemini CLI and Antigravity coding agents (Antigravity signs in with your Google account and runs on your Google AI plan), Gemini picture and Veo video tools for every ducky (they ask before spending on your key), and Google workflow nodes.",
+  "description": "Google Gemini for chats, pictures and video. Adds Google under Settings → LLMs → Providers & Keys, the Antigravity coding agent (it signs in with your Google account and runs on your Google AI plan), Gemini picture and Veo video tools for every ducky (they ask before spending on your key), and Google workflow nodes.",
   "min_app_version": "1.2.45",
   "default_enabled": true,
   "data_sharing": false,
@@ -29,11 +29,6 @@
     ],
     "llm.coding_agents": [
       {
-        "id": "gemini_cli",
-        "label": "Gemini CLI",
-        "order": 110
-      },
-      {
         "id": "antigravity",
         "label": "Antigravity",
         "order": 115
@@ -55,21 +50,21 @@
         {
           "target": "settings.llms.provider.gemini",
           "title": "Open Google",
-          "body": "Press the Google row in this table. The page slides open so you can paste a key or use Gemini CLI.",
+          "body": "Press the Google row in this table. The page slides open so you can paste a key or sign in to Antigravity.",
           "advance": "require_click",
           "mode": "rect"
         },
         {
           "target": "settings.llms.provider.key",
-          "title": "API key or Gemini CLI",
-          "body": "Paste your Google Gemini API key here. No key? Skip this and use Gemini CLI on this same slide.",
+          "title": "API key or Antigravity",
+          "body": "Paste your Google Gemini API key here. No key? Skip this and sign in to Antigravity on this same slide.",
           "advance": "next",
           "mode": "rect"
         },
         {
           "target": "settings.llms.provider.save",
           "title": "Test & Save",
-          "body": "Press Test & Save after you paste a key. Using Gemini CLI without a key? Press Skip.",
+          "body": "Press Test & Save after you paste a key. Using Antigravity without a key? Press Skip.",
           "advance": "require_click",
           "mode": "rect"
         },
@@ -89,15 +84,15 @@
         },
         {
           "target": "settings.llms.provider.agent",
-          "title": "Gemini CLI",
-          "body": "Gemini CLI is Google's coding agent. Detect finds the CLI. Keep it on to pick Gemini CLI in chat.",
+          "title": "Antigravity",
+          "body": "Antigravity is Google's coding agent. Ducky downloads it for you. Keep it on to pick Antigravity in chat.",
           "advance": "next",
           "mode": "rect"
         },
         {
           "target": "settings.llms.provider.agent.detect",
           "title": "Detect CLI",
-          "body": "Press Detect to find Gemini CLI on this machine. Leave the toggle on so it appears in the chat picker.",
+          "body": "Press Detect to find Antigravity on this machine. Leave the toggle on so it appears in the chat picker.",
           "advance": "next",
           "mode": "rect"
         },

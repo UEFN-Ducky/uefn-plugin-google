@@ -961,7 +961,7 @@ class AntigravityAdapter:
         info = CodingAgentInfo(id=self.id, label=self.label, enabled=enabled, available=bool(path) and enabled,
                                status=status, cli_path=path or override,
                                default_args=str(cfg.get("default_args") or ""), capabilities=self.capabilities,
-                               models=[dict(AUTO_ROW), *[r for r in rows if r["id"] != "auto"]])
+                               models=[dict(AUTO_ROW), *[r for r in agy_cli.picker_rows(rows) if r["id"] != "auto"]])
         info.logged_in = logged_in  # type: ignore[attr-defined]
         return info
 
@@ -980,6 +980,9 @@ class AntigravityAdapter:
         child_env = dict(env or {})
         effort = str(child_env.pop(_EFFORT_ENV, "") or "")
         run_env = child_env
+        # The picker's row is the model; agy's id also names the thinking level.
+        # ponytail: with no model list (signed out, agy timed out) the id goes as picked.
+        model = agy_cli.variant(agy_cli.account_models(binary)[1], (model or "").strip(), _normalize_effort(effort))
         mcp_servers = acp_mcp_servers(mcp_config_path) if mcp_config_path else []
         folder = prompt_dir(conv_id)
         img_suffix, img_dirs = _image_prompt_suffix(image_paths, conv_id)
