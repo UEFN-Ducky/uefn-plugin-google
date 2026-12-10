@@ -139,6 +139,32 @@ def test_the_key_is_the_picked_key_account(monkeypatch):
     assert graph_nodes._secret("gemini") == "KEY-ed86"
 
 
+def _app(monkeypatch, stored, picked="default"):
+    """The app's backend.plugin_api with keys as saved now; its accounts.account_key still
+    answers from the copy made at the process's first read."""
+    import sys
+    import types
+
+    api = types.ModuleType("backend.plugin_api")
+    api.accounts = types.SimpleNamespace(pick_account=lambda p: picked, account_key=lambda p, a: "copy-from-start")
+    api.get_key_fresh = stored.get
+    monkeypatch.setitem(sys.modules, "backend.plugin_api", api)
+
+
+def test_a_key_changed_in_settings_is_the_one_used(monkeypatch):
+    """Dec 10 2026: Settings saves keys from the app's Rust side; pictures kept the old key."""
+    from backend import graph_nodes
+
+    _app(monkeypatch, {"gemini": "g-saved-now"})
+    assert graph_nodes._secret("gemini") == "g-saved-now"
+    _app(monkeypatch, {"gemini": "g-default", "gemini@ed86": "g-key-2"}, picked="ed86")
+    assert graph_nodes._secret("gemini") == "g-key-2"
+    _app(monkeypatch, {"gemini": "g-default"}, picked="ed86")  # Key 2 holds no key: Default's
+    assert graph_nodes._secret("gemini") == "g-default"
+    _app(monkeypatch, {})
+    assert graph_nodes._secret("gemini") == ""
+
+
 class _ToolApi:
     def __init__(self, takes_visible=True):
         self.tools, self.visible, self.takes_visible = {}, {}, takes_visible

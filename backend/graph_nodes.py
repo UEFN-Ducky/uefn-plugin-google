@@ -20,9 +20,29 @@ IMAGE_FALLBACKS = (GEMINI_IMAGE, "gemini-3.1-flash-image", "gemini-3-pro-image")
 
 
 def _secret(name: str) -> str:
-    """The Google key this PC would chat with: the picked key account, else the plain saved
-    key. Reading only the plain key answered "Google key required" to everyone whose keys are
-    key accounts (every key added since accounts)."""
+    """The Google key this PC would chat with, as saved now: the picked key account, else the
+    plain saved key. account_key and get_key answer from the copy of the keys this process
+    made at its first read, and Settings saves keys from the app's other process, so a key
+    changed there reached Google only after Ducky restarted; get_key_fresh reads it now."""
+    try:
+        from backend.plugin_api import accounts, get_key_fresh
+    except ImportError:  # app older than backend.plugin_api or than get_key_fresh
+        return _secret_cached(name)
+    try:
+        picked = str(accounts.pick_account(name) or "default")
+    except Exception:  # noqa: BLE001 - no account state: the plain key
+        picked = "default"
+    # Default's key is the plain secret; every other key account's is "<provider>@<id>".
+    for secret in ([] if picked == "default" else [f"{name}@{picked}"]) + [name]:
+        key = (get_key_fresh(secret) or "").strip()
+        if key:
+            return key
+    return ""
+
+
+def _secret_cached(name: str) -> str:
+    """_secret on apps without get_key_fresh. Reading only the plain key answered "Google key
+    required" to everyone whose keys are key accounts (every key added since accounts)."""
     try:
         try:
             from backend.plugin_api import accounts
