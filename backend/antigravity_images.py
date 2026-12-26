@@ -91,15 +91,10 @@ def build_prompt(prompt: str, *, image: str = "", size: str = "") -> str:
     return "".join(parts)
 
 
-def build_argv(binary: str, image: str = "") -> list[str]:
-    """``agy acp`` argv for one sandboxed picture turn (no MCP servers)."""
-    add_dir = str(Path(image).resolve().parent) if image else ""
-    return build_acp_argv(
-        binary=binary,
-        auto_approve=True,
-        add_dir=add_dir,
-        extra_args="--sandbox",
-    )
+def build_argv(binary: str, workdir: str) -> list[str]:
+    """``agy acp`` argv for one sandboxed picture turn. It is given only ``workdir``, and every
+    permission it asks for is refused: image-generator needs none (agy 1.6.4)."""
+    return build_acp_argv(binary=binary, auto_approve=False, add_dir=workdir, extra_args="--sandbox")
 
 
 def _same_file(a: Path, b: Path | None) -> bool:
@@ -126,10 +121,10 @@ def new_pictures(
     *,
     exclude: Path | None = None,
 ) -> list[Path]:
-    """Pictures Antigravity saved since ``since``: in this session's brain folder when present,
-    else anywhere under ``root`` (skipping internal and uploaded folders)."""
-    folder = root / session_id if session_id and (root / session_id).is_dir() else root
-    if not folder.is_dir():
+    """Pictures Antigravity saved since ``since`` in this session's brain folder (skipping internal
+    and uploaded folders). Never another session's: that is some other chat's picture."""
+    folder = root / session_id
+    if not session_id or not folder.is_dir():
         return []
     found: list[Path] = []
     for path in folder.rglob("*"):
@@ -234,7 +229,6 @@ def _run_acp_image_turn(
     *,
     binary: str,
     prompt_text: str,
-    image: str,
     workdir: str,
     timeout_s: float = _TIMEOUT_S,
 ) -> tuple[str, str, str, str]:
@@ -262,7 +256,7 @@ def _run_acp_image_turn(
                 tool_chunks.append(text)
 
     client = JsonRpcStdioClient(
-        argv=build_argv(binary, image),
+        argv=build_argv(binary, workdir),
         cwd=workdir,
         notification_handler=on_notification,
         request_handler=_refuse_permission,
@@ -324,10 +318,9 @@ def antigravity_image(
         ref_path = Path(ref)
         if not ref_path.is_file():
             return _error(f"the reference picture was not found: {ref}")
-        ref = str(ref_path.resolve())
     size_hint = str(size or "").strip()
 
-    from .antigravity_adapter import _cfg, is_limit_error
+    from .antigravity_adapter import _cfg
 
     cli_override = str(_cfg().get("cli_path") or "")
     binary = agy_cli.resolve_bin(cli_override)
@@ -338,13 +331,14 @@ def antigravity_image(
         return _error("Antigravity is signed out. Settings > LLMs > Google > Antigravity: press Log in.")
 
     started = time.time()
-    prompt_text = build_prompt(text, image=ref, size=size_hint)
     with tempfile.TemporaryDirectory(prefix="ducky-antigravity-image-") as workdir:
         try:
+            if ref_path:  # a copy, so Antigravity never gets the folder the person's picture is in
+                ref = str(Path(workdir) / f"reference{ref_path.suffix.lower()}")
+                shutil.copyfile(ref_path, ref)
             session_id, reply_text, tool_text, stderr_tail = _run_acp_image_turn(
                 binary=binary,
-                prompt_text=prompt_text,
-                image=ref,
+                prompt_text=build_prompt(text, image=ref, size=size_hint),
                 workdir=workdir,
             )
         except AcpTimeout:
@@ -354,8 +348,6 @@ def antigravity_image(
             if agy_cli.signed_out(why):
                 agy_cli.forget_models()
                 return _error("Antigravity is signed out. Settings > LLMs > Google > Antigravity: press Log in.")
-            if is_limit_error(why):
-                return _error(why[:300])
             return _error(why[:300])
 
     made = new_pictures(brain_root(), session_id, started, exclude=ref_path)
@@ -391,7 +383,7 @@ def antigravity_image(
     payload: dict[str, Any] = {
         "ok": True,
         "made": True,
-        "path": str(dest).replace("\\", "/"),
+        "path": str(dest),  # the same text as downloaded: the app keeps each different path once
         "downloaded": [str(dest)],
         "model": "antigravity image-generator",
         "maker": "Google Antigravity",
@@ -408,7 +400,7 @@ def antigravity_image(
         view_path = str(dest)
         if kept and kept.get("path"):
             view_path = str(kept["path"])
-            payload["path"] = view_path.replace("\\", "/")
+            payload["path"] = view_path
             payload["media_url"] = str(kept.get("media_url") or "")
         return [json.dumps(payload), model_picture(view_path)]
     except Exception:  # older host or standalone test without model_picture

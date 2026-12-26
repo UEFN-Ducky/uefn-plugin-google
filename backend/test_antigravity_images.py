@@ -33,17 +33,36 @@ def test_plugin_manifest_declares_antigravity_image_generator() -> None:
     assert any(f["id"] == "size" for f in row.get("config_fields") or [])
 
 
-def test_argv_uses_sandbox_and_adds_reference_image_dir(tmp_path: Path) -> None:
-    ref = tmp_path / "refs" / "duck.png"
-    ref.parent.mkdir()
-    ref.write_bytes(b"png")
-    argv = antigravity_images.build_argv("agy.exe", str(ref))
-    assert argv[:3] == ["agy.exe", "acp", "--dangerously-skip-permissions"]
-    assert "--sandbox" in argv
-    assert argv[argv.index("--add-dir") + 1] == str(ref.resolve().parent)
+def test_argv_is_sandboxed_sees_only_its_workdir_and_approves_nothing() -> None:
+    assert antigravity_images.build_argv("agy.exe", "/tmp/work") == [
+        "agy.exe", "acp", "--add-dir", "/tmp/work", "--sandbox"]
 
-    plain = antigravity_images.build_argv("agy.exe")
-    assert "--add-dir" not in plain and "--sandbox" in plain
+
+def test_reference_is_handed_over_as_a_copy_in_the_workdir(tmp_path: Path, monkeypatch) -> None:
+    _fake_cli(monkeypatch)
+    monkeypatch.setenv("DUCKY_AGY_BRAIN_DIR", str(tmp_path / "brain"))
+    ref = tmp_path / "private" / "duck.PNG"
+    ref.parent.mkdir()
+    ref.write_bytes(b"ref-bytes")
+    seen: dict[str, Any] = {}
+
+    def fake_turn(*, prompt_text: str, workdir: str, **_kw):
+        copy = Path(workdir) / "reference.png"
+        seen.update(prompt=prompt_text, copy=str(copy), data=copy.read_bytes())
+        return "sess-x", "", "", ""
+
+    monkeypatch.setattr(antigravity_images, "_run_acp_image_turn", fake_turn)
+    antigravity_images.antigravity_image("add a hat", image=str(ref))
+    assert seen["data"] == b"ref-bytes"
+    assert seen["copy"] in seen["prompt"] and str(ref.parent) not in seen["prompt"]
+
+
+def test_another_sessions_picture_is_never_returned(tmp_path: Path) -> None:
+    other = tmp_path / "sess-other" / "theirs.png"
+    other.parent.mkdir()
+    other.write_bytes(b"png")
+    assert antigravity_images.new_pictures(tmp_path, "sess-mine", 0) == []
+    assert antigravity_images.new_pictures(tmp_path, "", 0) == []
 
 
 def test_prompt_names_image_generator_subagent_and_optional_ref_and_size() -> None:
@@ -112,6 +131,7 @@ def test_acp_turn_passes_no_mcp_servers_and_copies_generated_picture(tmp_path: P
     assert data["ok"] is True
     assert data["model"] == "antigravity image-generator"
     dest = Path(data["downloaded"][0])
+    assert data["path"] == data["downloaded"][0]  # two spellings would show the picture twice
     assert dest.parent == out_dir and dest.suffix == ".jpg" and dest.read_bytes() == b"jpg-bytes"
     assert seen["closed"] is True
     # Zero MCP servers: Antigravity cannot call ducky_generate_image back.
