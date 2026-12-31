@@ -310,10 +310,32 @@ def _find_video(node: Any) -> dict[str, Any]:
     return {}
 
 
-def _omni_video(model: str, prompt: str, key: str, seconds: int, aspect_ratio: str) -> bytes:
+OMNI_RESOLUTIONS = ("360p", "720p", "1080p", "4k")
+
+
+def _omni_input(prompt: str, first: Path | None, last: Path | None) -> str | list[dict[str, Any]]:
+    """The words alone, or the start (and end) picture followed by the words. Omni reads what a
+    picture is for from the words themselves, so they name it when the person's don't."""
+    if not first:
+        return prompt
+    parts: list[dict[str, Any]] = []
+    for picture in (first, last):
+        if picture:
+            parts.append({"type": "image", "mime_type": mimetypes.guess_type(picture.name)[0] or "image/png",
+                          "data": base64.b64encode(picture.read_bytes()).decode()})
+    if not any(words in prompt.lower() for words in ("starting frame", "first frame")):
+        prompt += (" Use the first image as the starting frame and the second image as the final frame."
+                   if last else " Use this image as the starting frame.")
+    return [*parts, {"type": "text", "text": prompt}]
+
+
+def _omni_video(model: str, prompt: str, key: str, seconds: int, aspect_ratio: str,
+                first: Path | None = None, last: Path | None = None, resolution: str = "") -> bytes:
     """One Gemini Omni clip through the Interactions API (Google's cookbook Get_started_Omni):
     the call returns when the clip is made, with the video in its steps."""
     fmt: dict[str, Any] = {"type": "video"}
+    if resolution:
+        fmt["resolution"] = resolution
     if aspect_ratio:
         fmt["aspect_ratio"] = str(aspect_ratio)
     if seconds:
@@ -322,7 +344,8 @@ def _omni_video(model: str, prompt: str, key: str, seconds: int, aspect_ratio: s
     # "Model 'gemini-omni-1.2-flash' not found" for the request this call makes a clip from
     # (Nov 11 2026, same key, same minute: 2.7 MB mp4 in steps[].content[]).
     req = urllib.request.Request(f"{_API}/interactions?{urllib.parse.urlencode({'key': key})}",
-                                 data=json.dumps({"model": model, "input": prompt, "response_format": fmt}).encode("utf-8"),
+                                 data=json.dumps({"model": model, "input": _omni_input(prompt, first, last),
+                                                  "response_format": fmt}).encode("utf-8"),
                                  headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=900) as resp:
         video = _find_video(json.loads(resp.read().decode("utf-8")))
@@ -479,16 +502,19 @@ def register_tools(api: Any) -> None:
 
     @tool("gemini_generate_video")
     def gemini_generate_video(prompt: str, model: str = "", image: str = "", seconds: int = 0,
-                              aspect_ratio: str = "", confirm_spend: bool = False) -> str:
+                              aspect_ratio: str = "", confirm_spend: bool = False, last_image: str = "",
+                              resolution: str = "") -> str:
         """Make a short video with Google (Gemini Omni, or Veo where the key has it) and show it
         in this chat. Video is billed per second of footage to the person's own Google API key
         and needs a key with billing on, so ASK FIRST: call
         it with just the prompt and it answers with the models available and the cost, and
         makes nothing. Ask the person which model and whether they agree (ducky_ask_user), then
         call again with model=<their pick> and confirm_spend=true. image: path of a picture the
-        video starts from (Veo models only). seconds (Omni: 3 to 15) / aspect_ratio ("16:9",
-        "9:16"): optional, the model's own defaults when left out. Takes a few minutes; a Veo
-        clip still being made answers with an operation for gemini_video_status."""
+        video starts from; last_image: path of the picture it ends on (Omni only, with image, 10
+        seconds at most). seconds (Omni: 3 to 15) / aspect_ratio ("16:9", "9:16") / resolution
+        (Omni: 360p, 720p, 1080p, 4k; higher costs more): optional, the model's own defaults when
+        left out. Takes a few minutes; a Veo clip still being made answers with an operation for
+        gemini_video_status."""
         text = str(prompt or "").strip()
         if not text:
             raise ValueError("Say what the video shows (prompt).")
@@ -496,21 +522,30 @@ def register_tools(api: Any) -> None:
         picked = str(model or "").strip()
         if not confirm_spend or not picked:
             return ask_first(key, "video", "gemini_generate_video")
-        start = _image_path(image)
-        if start and not Path(start).is_file():
-            raise ValueError(f"reference picture not found: {start}")
+        start, end = _image_path(image), _image_path(last_image)
+        for picture in (start, end):
+            if picture and not Path(picture).is_file():
+                raise ValueError(f"reference picture not found: {picture}")
+        if end and not start:
+            raise ValueError("last_image needs image too: the picture the video starts from.")
+        if end and int(seconds or 0) > 10:
+            raise ValueError("A video between two pictures is 3 to 10 seconds long.")
+        size = str(resolution or "").strip().lower()
+        if size and size not in OMNI_RESOLUTIONS:
+            raise ValueError(f"resolution is one of {', '.join(OMNI_RESOLUTIONS)}.")
         if picked.lower() in ("auto", "default"):
             picked = _default(_choices(key, "video"), "video")
             if not picked:
                 return ask_first(key, "video", "gemini_generate_video")  # says the key has none
         try:
             if picked.startswith("veo"):
+                if end or size:
+                    raise ValueError("last_image and resolution work with Gemini Omni models only. Leave them out.")
                 operation = _veo_start(picked, text, key, Path(start) if start else None, seconds, aspect_ratio)
                 return _video_answer(operation, key, text, picked, VIDEO_WAIT_S)
-            if start:
-                # ponytail: Omni takes pictures as input parts; add when someone needs image-to-video.
-                raise ValueError("A starting picture works with Veo models only for now. Leave image out.")
-            saved = _persist_video(_omni_video(picked, text, key, seconds, aspect_ratio), prompt=text, model=picked)
+            clip = _omni_video(picked, text, key, seconds, aspect_ratio, Path(start) if start else None,
+                               Path(end) if end else None, size)
+            saved = _persist_video(clip, prompt=text, model=picked)
             path = str(saved.get("path") or "")
             return json.dumps({"ok": True, "made": True, "path": path.replace("\\", "/"), "downloaded": [path],
                                "media_url": str(saved.get("media_url") or ""), "model": picked,

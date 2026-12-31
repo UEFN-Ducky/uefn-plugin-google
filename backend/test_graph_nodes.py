@@ -407,6 +407,52 @@ def test_gemini_omni_video_goes_through_the_interactions_api(tmp_path, monkeypat
     del sys, types
 
 
+def test_gemini_omni_video_starts_from_a_picture_and_can_end_on_one(tmp_path, monkeypatch):
+    """Google's omni guide: the pictures come first in ``input``, the words last and say what
+    each picture is for; a start and an end picture allow 10 seconds at most."""
+    import base64
+    import io
+
+    import pytest
+
+    from backend import graph_nodes
+
+    first, last = tmp_path / "first.png", tmp_path / "last.jpg"
+    first.write_bytes(b"ONE")
+    last.write_bytes(b"TWO")
+    asked = []
+
+    def fake(req, timeout=0):
+        asked.append(json.loads(req.data))
+        return io.BytesIO(json.dumps({"steps": [{"content": [
+            {"type": "video", "mime_type": "video/mp4", "data": base64.b64encode(b"MP4").decode()}]}]}).encode())
+
+    api = _ToolApi()
+    graph_nodes.register_tools(api)
+    monkeypatch.setattr(graph_nodes.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(graph_nodes, "_secret", lambda *_a: "g-test")
+    monkeypatch.setattr(graph_nodes, "_persist_video", lambda raw, **kw: {"path": "clip.mp4", "media_url": "/clip.mp4"})
+    make = lambda **kw: json.loads(api.tools["gemini_generate_video"](
+        "the duck types", **{"model": "gemini-omni-1.2-flash", "confirm_spend": True, **kw}))
+
+    assert make(image=str(first), seconds=5, resolution="720p")["made"] is True
+    assert asked[-1]["input"] == [{"type": "image", "mime_type": "image/png", "data": base64.b64encode(b"ONE").decode()},
+                                  {"type": "text", "text": "the duck types Use this image as the starting frame."}]
+    assert asked[-1]["response_format"] == {"type": "video", "resolution": "720p", "duration": "5s"}
+    make(image=str(first), last_image=str(last), seconds=10)
+    assert [p.get("mime_type") for p in asked[-1]["input"]] == ["image/png", "image/jpeg", None]
+    assert "second image as the final frame" in asked[-1]["input"][-1]["text"]
+
+    sent = len(asked)  # every refusal below comes before Google is asked, so nothing is billed
+    for kw, why in (({"last_image": str(last)}, "needs image"), ({"image": str(tmp_path / "no.png")}, "not found"),
+                    ({"image": str(first), "last_image": str(last), "seconds": 12}, "3 to 10 seconds"),
+                    ({"resolution": "8k"}, "resolution is one of"),
+                    ({"model": "veo-3.0-fast-generate-001", "resolution": "720p"}, "Omni models only")):
+        with pytest.raises(ValueError, match=why):
+            make(**kw)
+    assert len(asked) == sent
+
+
 def test_registers_gemini_media_generator(tmp_path, monkeypatch):
     import pytest
 
